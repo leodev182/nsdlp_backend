@@ -22,6 +22,10 @@ services:
       # Primer admin (solo se usa en la primera migración; ver pb_migrations/5_admins_seed.js)
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      # Cloudinary (firma de subidas en pb_hooks/cloudinary.pb.js; el secret nunca sale del servidor)
+      - CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME:-}
+      - CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY:-}
+      - CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET:-}
 
   # Proxy para Tailscale Funnel: Tailscale pone el HTTPS; este nginx bloquea el panel /_/.
   nginx-funnel:
