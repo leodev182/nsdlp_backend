@@ -1,8 +1,9 @@
 name: Deploy Backend
 
+# Solo manual (Actions → Deploy Backend → Run workflow) hasta tener VPS y secrets configurados.
+# Para deploy automático en cada push, volver a:  on: { push: { branches: [main] } }
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   deploy:
@@ -19,5 +20,5 @@ jobs:
           script: |
             cd ~/nsdlp/backend
             git pull origin main
-            docker compose pull
-            docker compose up -d --remove-orphans
+            docker compose --profile vps pull
+            docker compose --profile vps up -d --remove-orphans
