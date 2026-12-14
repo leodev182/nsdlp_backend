@@ -23,8 +23,14 @@ const ACCLAMATION = /^(?:ACLAMACIÓN|ALELUYA|VERSÍCULO|SECUENCIA)(?: |$)/;
 const GOSPEL = /^(?:\+ ?)?(?:Evangelio|Pasión|Comienzo|Principio|Conclusión)\b.* Jesucristo\b.* según san /;
 const GOSPEL_PARTS = /^(?:\+ ?)?(Evangelio de nuestro Señor Jesucristo según san (?:Mateo|Marcos|Lucas|Juan)) (\d.*)$/;
 const GOSPEL_END = /^Palabra del Señor\s*\.*$/;
-const OR = /^O bien\s*:?$/i;
+// La fuente a veces escribe "0 bien", con un cero.
+const OR = /^[O0] bien\s*:?$/i;
 const OR_SHORTER = /^O bien,? más breve\s*:?$/i;
+// Las solemnidades con varias misas (vigilia, noche, día) rotulan así la principal.
+const DAY_MASS = /^Misa del d[ií]a$/i;
+const WORD = "LITURGIA DE LA PALABRA";
+const EUCHARIST = "LITURGIA EUCARÍSTICA";
+const COLOR = /^(?:morado|blanco|rojo|verde|rosado)$/i;
 const IGNORED = /^(?:PRIMERA LECTURA|SEGUNDA LECTURA|\(Ver Ordinario de la Misa\))$/;
 
 function fail(reason) {
@@ -89,6 +95,14 @@ function takeReadingOrShorter(lines, parts, end, what) {
   return { value: full.value, rest: short.rest, count: 2 };
 }
 
+// Si el día ofrece otra lectura a elección ("O bien"), va en `alternative`.
+function takeReadingWithOptions(lines, what) {
+  const main = takeReadingOrShorter(lines, READING_PARTS, READING_END, what);
+  if (!OR.test(main.rest[0] || "")) return main;
+  const other = takeReadingOrShorter(main.rest.slice(1), READING_PARTS, READING_END, `${what} a elección`);
+  return { value: { ...main.value, alternative: other.value }, rest: other.rest, count: main.count + other.count };
+}
+
 function takePsalm(lines) {
   const head = (lines[0] || "").match(/^SALMO RESPONSORIAL (.*\d.*)$/);
   if (!head) fail("no se encontró el salmo después de la primera lectura");
@@ -116,6 +130,68 @@ function takePsalm(lines) {
   return { value: { citation: head[1], response: response[1], text }, rest: lines.slice(next) };
 }
 
+// Líneas de las lecturas y del evangelio. Si hay varias misas, las de la misa del día; `scope` es
+// donde no puede haber nada más que ese único juego de lecturas.
+function massOfTheDay(html) {
+  const after = (lines) => lines.slice(lines.findIndex((line) => DAY_MASS.test(line)) + 1);
+  const has = (lines) => lines.some((line) => DAY_MASS.test(line));
+  const readings = section(html, "liturgia", "evangelio");
+  const gospel = section(html, "evangelio", "eucaristia");
+
+  // Vigilia y día en la misma parte (Epifanía, Asunción…). El evangelio puede ser común a las dos.
+  if (has(readings)) {
+    const day = { readings: after(readings).filter((line) => line !== WORD), gospel: after(gospel) };
+    return { ...day, scope: [...day.readings, ...day.gospel] };
+  }
+
+  // Misas completas una tras otra (Navidad): la del día empieza después de la primera.
+  const rest = toLines(html.slice(html.indexOf('<a name="eucaristia"')));
+  if (has(rest)) {
+    const day = after(rest);
+    const start = day.indexOf(WORD);
+    const middle = day.findIndex((line, i) => i > start && ACCLAMATION.test(line));
+    const end = day.indexOf(EUCHARIST);
+    if (start < 0 || middle < 0 || end < middle) fail("misa del día incompleta");
+    return { readings: day.slice(start + 1, middle), gospel: day.slice(middle, end), scope: day };
+  }
+
+  return { readings, gospel, scope: toLines(html) };
+}
+
+// Celebración y color litúrgico, del encabezado de la página: fecha, celebración y, en la línea
+// siguiente, el color. Son un dato aparte: si no se reconocen quedan vacíos, sin afectar las lecturas.
+function parseHeader(html) {
+  const none = { celebration: "", color: "" };
+  try {
+    const top = section(html, "inicio", "liturgia").slice(0, 7);
+    const at = top.findIndex((line) => COLOR.test(line));
+    if (at < 1) return none;
+    const names = top
+      .slice(0, at)
+      .map((line) => line.replace(/[\s,]*\((?:S|F|M|ML)\)$/, ""))
+      .filter((line) => !/^\(|^(?:Solemnidad|Fiesta|Memoria|Conmemoración|RITOS INICIALES|Tiempo Pascual)$/i.test(line))
+      .filter((line) => !/^(?:(?:lunes|martes|miércoles|jueves|viernes|sábado|domingo) )?\d{1,2}(?: de [a-z]+)?$/i.test(line));
+    // "II SEMANA DE NAVIDAD" solo importa cuando el día no tiene celebración propia.
+    const proper = names.filter((line) => !/^(?:[IVX]+ SEMANA|TIEMPO) DE/i.test(line));
+    return { celebration: titleCase(proper[0] || names[0] || ""), color: top[at].toLowerCase() };
+  } catch (err) {
+    return none;
+  }
+}
+
+// La fuente mezcla mayúsculas y minúsculas: "MARTES DE LA III SEMANA" pasa a "Martes de la III Semana".
+function titleCase(text) {
+  const small = ["de", "del", "la", "las", "los", "el", "y", "en", "dentro", "después"];
+  return text
+    .split(" ")
+    .map((word, i) => {
+      if (/^[IVX]+$/.test(word)) return word;
+      const lower = word.toLowerCase();
+      return i > 0 && small.includes(lower) ? lower : lower[0].toUpperCase() + lower.slice(1);
+    })
+    .join(" ");
+}
+
 // `date` es "AAAA-MM-DD".
 function parse(html, date) {
   const [year, month, day] = date.split("-").map(Number);
@@ -125,25 +201,23 @@ function parse(html, date) {
     fail("la fecha de la página no corresponde");
   }
 
-  const first = takeReadingOrShorter(section(html, "liturgia", "evangelio"), READING_PARTS, READING_END, "primera lectura");
+  const mass = massOfTheDay(html);
+  const first = takeReadingWithOptions(mass.readings, "primera lectura");
   const psalm = takePsalm(first.rest);
   const hasSecond = psalm.rest.some((line) => READING.test(line));
   const second = hasSecond
-    ? takeReadingOrShorter(psalm.rest, READING_PARTS, READING_END, "segunda lectura")
+    ? takeReadingWithOptions(psalm.rest, "segunda lectura")
     : { value: null, rest: psalm.rest, count: 0 };
   if (second.rest.length && !ACCLAMATION.test(second.rest[0])) fail("texto inesperado después de las lecturas");
   if (!hasSecond && new Date(`${date}T12:00:00Z`).getUTCDay() === 0) fail("domingo sin segunda lectura");
 
   // Antes del rótulo "EVANGELIO" va la aclamación, que no se guarda.
-  const gospelPart = section(html, "evangelio", "eucaristia");
-  const label = gospelPart.lastIndexOf("EVANGELIO");
+  const label = mass.gospel.lastIndexOf("EVANGELIO");
   if (label < 0) fail("falta el rótulo del evangelio");
-  const gospel = takeReadingOrShorter(gospelPart.slice(label + 1), GOSPEL_PARTS, GOSPEL_END, "evangelio");
+  const gospel = takeReadingOrShorter(mass.gospel.slice(label + 1), GOSPEL_PARTS, GOSPEL_END, "evangelio");
 
-  // En toda la página debe haber un único juego de lecturas. Navidad, por ejemplo, trae más abajo las
-  // de otras misas del mismo día.
-  const all = toLines(html);
-  const total = (re) => all.filter((line) => re.test(line)).length;
+  // Debe haber un único juego de lecturas, salvo las opciones ya reconocidas.
+  const total = (re) => mass.scope.filter((line) => re.test(line)).length;
   if (total(READING) !== first.count + second.count || total(PSALM) !== 1 || total(GOSPEL) !== gospel.count) {
     fail("más de una misa o lecturas a elección");
   }
@@ -151,4 +225,4 @@ function parse(html, date) {
   return { first_reading: first.value, psalm: psalm.value, second_reading: second.value, gospel: gospel.value };
 }
 
-module.exports = { parse };
+module.exports = { parse, parseHeader };

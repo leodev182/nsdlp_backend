@@ -1,5 +1,5 @@
 // Trae las lecturas desde eucaristiadiaria.cl y las guarda en `daily_readings`.
-const { parse } = require(`${__hooks}/lib/readings.js`);
+const { parse, parseHeader } = require(`${__hooks}/lib/readings.js`);
 
 const SOURCE = "https://www.eucaristiadiaria.cl/dia_cal.php?fecha=";
 const DAYS_AHEAD = 7;
@@ -21,10 +21,11 @@ function isFresh(record) {
 }
 
 function read(html, date) {
+  const header = parseHeader(html);
   try {
-    return { status: "ok", note: "", ...parse(html, date) };
+    return { ...header, status: "ok", note: "", ...parse(html, date) };
   } catch (err) {
-    return { status: "link", note: err.message, first_reading: null, psalm: null, second_reading: null, gospel: null };
+    return { ...header, status: "link", note: err.message, first_reading: null, psalm: null, second_reading: null, gospel: null };
   }
 }
 
