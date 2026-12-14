@@ -5,12 +5,13 @@
 // Crear: { type, position }. Si el puesto está ocupado, esa sección y las siguientes bajan un lugar.
 routerAdd("POST", "/api/nsdlp/sections", (e) => {
   const { count, shift, parsePosition } = require(`${__hooks}/lib/sections.js`);
+  const { isGallery } = require(`${__hooks}/lib/gallery.js`);
   const body = e.requestInfo().body;
   let record;
 
   e.app.runInTransaction((tx) => {
-    // Por ahora solo existe la portada; al haber más páginas, recibir la página en el body.
-    const page = tx.findFirstRecordByData("pages", "slug", "home");
+    // El tipo define la página: las `galeria_*` van en Galería y el resto en la portada.
+    const page = tx.findFirstRecordByData("pages", "slug", isGallery(body.type) ? "galeria" : "home");
     const total = count(tx, page.id);
     const position = parsePosition(body.position, total + 1);
 
@@ -73,3 +74,15 @@ routerAdd("DELETE", "/api/nsdlp/sections/{id}", (e) => {
 
   return e.noContent(204);
 }, $apis.requireAuth("admins"));
+
+// Al guardar o mostrar una sección de Galería se revisan sus límites de textos y fotos.
+onRecordUpdateRequest((e) => {
+  const { isGallery, problem } = require(`${__hooks}/lib/gallery.js`);
+  const type = e.record.getString("type");
+  if (isGallery(type)) {
+    const content = JSON.parse(e.record.getString("content") || "{}");
+    const message = problem(type, content, e.record.getBool("enabled"));
+    if (message) throw new BadRequestError(message);
+  }
+  e.next();
+}, "sections");

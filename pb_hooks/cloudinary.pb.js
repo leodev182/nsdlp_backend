@@ -14,10 +14,12 @@ routerAdd("POST", "/api/nsdlp/cloudinary-signature", (e) => {
   }
 
   const folder = "nsdlp";
+  // Etiqueta opcional para encontrar las fotos en Cloudinary; solo las conocidas.
+  const tags = e.requestInfo().body.tag === "galeria" ? "galeria" : "";
   const timestamp = Math.floor(Date.now() / 1000);
   // Parámetros firmados en orden alfabético, como exige Cloudinary.
-  const toSign = `folder=${folder}&timestamp=${timestamp}`;
+  const toSign = `folder=${folder}${tags && `&tags=${tags}`}&timestamp=${timestamp}`;
   const signature = sha1(toSign + apiSecret);
 
-  return e.json(200, { cloudName, apiKey, folder, timestamp, signature });
+  return e.json(200, { cloudName, apiKey, folder, tags, timestamp, signature });
 }, $apis.requireAuth("admins"));
